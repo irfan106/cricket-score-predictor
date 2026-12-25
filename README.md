@@ -2,7 +2,7 @@
 
 Enter the score partway through a first innings and get a projected total, with a realistic range around it. Covers the IPL, T20 internationals, ODIs and Tests, and compares each innings with 7,199 past ones.
 
-**Live site:** https://cricket-score-predictor-9vky.onrender.com
+**Live site:** https://cricket-innings-predictor.onrender.com
 
 It runs on a free server that sleeps when nobody is using it, so the first visit can take up to a minute to load.
 

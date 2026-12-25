@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: cricket-score-predictor
+    name: cricket-innings-predictor
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
