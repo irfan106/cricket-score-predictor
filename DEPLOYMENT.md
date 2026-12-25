@@ -64,7 +64,7 @@ Repeat for the formats you want.
 Backend tests:
 
 ```bash
-.venv\Scripts\python.exe -m pytest backend\tests\test_prediction_logic.py
+.venv\Scripts\python.exe -m pytest backend\tests
 ```
 
 Frontend build:
@@ -97,7 +97,8 @@ Steps:
 Notes:
 
 - Free Render web services use an ephemeral filesystem. The SQLite history database will reset whenever the service redeploys, restarts, or spins down.
-- The app health check is `/api/v1/health`.
+- The app health check is `/api/v1/health`. It does not run a model, so request a projection after each deploy too.
+- Keep the scikit-learn, pandas, NumPy and SciPy pins in `requirements.txt` matched to the versions the models were trained with. Newer versions made every prediction fail on the live site.
 - The container reads the platform `PORT` variable automatically.
 
 ## 5. Required environment values

@@ -1,114 +1,156 @@
-# Cricket Score Predictor
+# Cricket Predictor
 
-Cricket Score Predictor is now a full-stack application:
+Enter the score partway through a first innings and get a projected total, with a realistic range around it. Covers the IPL, T20 internationals, ODIs and Tests, and compares each innings with 7,199 past ones.
 
-- `frontend/`: React + TypeScript + Vite SPA
-- `backend/`: FastAPI inference API with anonymous session history
-- `models/`: production model artifacts and metadata
+**Live site:** https://cricket-score-predictor-9vky.onrender.com
 
-The existing notebooks remain the offline data generation and training workflow.
+It runs on a free server that sleeps when nobody is using it, so the first visit can take up to a minute to load.
 
-## Product
+![Home page with a working predictor](docs/screenshots/home.png)
 
-- Predict first-innings totals for `IPL`, `ODI`, `T20`, and `Test`
-- Use format-specific teams, cities, innings lengths, and model metrics
-- Show the range 8 in 10 unseen innings finished in, instead of a single number
-- Compare the current score with par and with similar past innings, and check a target total
-- Follow a match live by tapping each ball, and see what the next few overs could change
-- Browse typical, highest and lowest first-innings totals by ground and team on the Stats page
-- Save projections per anonymous browser session, record the real total, and export to CSV
-- Share any match state by link
-- Serve the built frontend from FastAPI in production
+## What it does
 
-## Local development
+- **Projected total** with the range that 8 in 10 unseen innings finished in
+- **Ball-by-ball input:** tap each ball during a live match and the projection updates, with undo
+- **Innings chart:** the current score against past innings, and where similar innings finished
+- **Target check:** how often similar innings reached a given total
+- **Next few overs:** how attacking, holding the rate or losing wickets would change the total
+- **Stats:** median, highest and lowest first-innings totals by ground and team
+- **Saved projections:** record the real total later, see how close it was, and download a CSV
+- **Shareable links** that hold the full match situation
 
-### 1. Python dependencies
+### Predictor
+
+![Predictor page with scoreboard, innings chart, target check and scenarios](docs/screenshots/predictor.png)
+
+### Stats
+
+![First-innings totals by ground and team](docs/screenshots/stats.png)
+
+### On a phone
+
+![Home, predictor and stats pages on a phone](docs/screenshots/mobile.png)
+
+## How accurate it is
+
+Typical miss in runs, measured on whole innings the model never saw:
+
+| Format | Quarter way | Halfway | Three quarters | Final overs | Past innings |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| IPL | 23 | 17 | 12 | 6 | 1,146 |
+| T20 international | 25 | 17 | 11 | 5 | 2,867 |
+| ODI | 43 | 29 | 20 | 8 | 2,320 |
+| Test | 102 | 74 | 62 | 54 | 866 |
+
+The training notebook and `optimize_models.py` print much better R2 and MAE figures. Those split the data by ball, so the same innings lands in both training and test data. Use the table above instead; `build_reference.py` produces it.
+
+The models use the two teams, the city, the score, wickets in hand, balls left, the run rate and runs from the last five overs. They do not know the players, the pitch, the weather or the toss.
+
+## Built with
+
+| Part | Tools |
+| --- | --- |
+| Models | scikit-learn random forests, one per format |
+| API | FastAPI, SQLAlchemy, SQLite |
+| Website | React, TypeScript, Vite, Tailwind CSS, TanStack Query |
+| Hosting | One Docker service on Render; FastAPI serves the API and the built website |
+
+```text
+backend/             API, prediction logic and tests
+frontend/            Website
+models/              Trained models, metadata and past-innings data
+docs/screenshots/    Images used in this README
+build_reference.py   Builds past-innings data and measures accuracy
+optimize_models.py   Trains smaller models for deployment
+```
+
+## Run it locally
+
+You need Python 3.12 or newer and Node.js 20 or newer. The trained models are included in `models/`.
+
+Install and start the API:
 
 ```bash
 pip install -r requirements.txt
+uvicorn backend.app.main:app --reload
 ```
 
-### 2. Frontend dependencies
+In a second terminal, start the website:
 
 ```bash
 cd frontend
 npm install
-```
-
-### 3. Start the backend
-
-```bash
-uvicorn backend.app.main:app --reload
-```
-
-### 4. Start the frontend
-
-In a second terminal:
-
-```bash
-cd frontend
 npm run dev
 ```
 
-Frontend runs on `http://localhost:5173` and proxies API requests to `http://127.0.0.1:8000`.
+Open http://localhost:5173. API requests are passed on to http://127.0.0.1:8000.
 
-## Required artifacts
-
-Local development currently supports model files from the repository root:
-
-- `pipe_ipl.pkl`
-- `pipe_odi.pkl`
-- `pipe_t20.pkl`
-- `pipe_test.pkl`
-- `metadata.json`
-
-The API also reads `models/reference_*.npz`, which is committed.
-
-Production deployment should place optimized artifacts inside `models/`.
-
-## Offline training flow
-
-1. Run `data-extraction.ipynb`
-2. Run `feature-extraction.ipynb`
-3. Optional: run `python optimize_models.py --persist` to benchmark lighter deployable models
-4. Run `python build_reference.py` to rebuild `models/reference_*.npz` (par scores, past innings and accuracy).
-   The API needs these files, so run it again whenever a model in `models/` changes.
-
-`build_reference.py` measures accuracy on whole innings the model never saw. The R2 and MAE printed by the
-notebook and `optimize_models.py` split by ball, so the same innings lands in both halves and they look far better
-than real use.
-
-## Docker
-
-Build and run:
+To run everything in Docker instead, then open http://localhost:8000:
 
 ```bash
 docker compose up --build
 ```
 
-Mount optimized model artifacts into `./models` before using Docker in production.
+### Tests
 
-## Deployment
+The API tests also need `httpx`:
 
-Use a single-service deployment where FastAPI serves both the API and the built React app.
+```bash
+pip install httpx
+python -m pytest backend/tests
+```
 
-- Prepare deployable artifacts with `python optimize_models.py --persist`
-- Copy `metadata.json` to `models/metadata.json`
-- Deploy with Docker or the included Render Blueprint in `render.yaml`
+Typecheck and build the website:
 
-See `DEPLOYMENT.md` for the exact steps.
+```bash
+cd frontend
+npm run build
+```
 
-## Environment variables
+## API
 
-See `.env.example`.
+All paths start with `/api/v1`. Interactive docs are at `/docs` while the API is running.
 
-Important defaults:
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Service status |
+| GET | `/formats`, `/formats/{code}` | Formats, teams, cities and accuracy |
+| GET | `/formats/{code}/stats` | First-innings totals by ground and team |
+| POST | `/projections` | Project a total without saving it |
+| GET, POST, DELETE | `/predictions` | List, save or clear this browser's projections |
+| PATCH, DELETE | `/predictions/{id}` | Record the real total, or delete one projection |
 
-- `MODEL_DIR=./models`
-- `METADATA_PATH=./metadata.json`
-- `DATABASE_URL=sqlite:///./cricket_predictor.db`
-- `FRONTEND_DIST=./frontend/dist`
+Format codes are `IPL`, `T20`, `ODI` and `Test`. Example request:
 
-## Dataset
+```bash
+curl -X POST http://localhost:8000/api/v1/projections \
+  -H "Content-Type: application/json" \
+  -d '{"format":"IPL","batting_team":"Mumbai Indians","bowling_team":"Chennai Super Kings","city":"Mumbai","current_score":84,"overs_completed":10,"balls_this_over":0,"wickets_out":2,"last_five":41}'
+```
 
-https://www.kaggle.com/veeralakrishna/cricsheet-a-retrosheet-for-cricket?select=t20s
+## Retrain the models
+
+1. Download the [Cricsheet dataset from Kaggle](https://www.kaggle.com/veeralakrishna/cricsheet-a-retrosheet-for-cricket?select=t20s).
+2. Run `data-extraction.ipynb`, then `feature-extraction.ipynb`.
+3. Run `python optimize_models.py --persist` to write deployable models to `models/`.
+4. Run `python build_reference.py` to rebuild `models/reference_*.npz`. The API needs these files, so repeat this whenever a model changes.
+5. Copy `metadata.json` to `models/metadata.json`.
+
+Saved models depend on the library versions they were built with. If you retrain with different versions of scikit-learn, pandas, NumPy or SciPy, update their pins in `requirements.txt` too.
+
+## Deploy
+
+`render.yaml` describes the Render service. Pushing to `main` redeploys the live site. See [DEPLOYMENT.md](DEPLOYMENT.md) for the full steps.
+
+Saved projections on the free plan are temporary: they are lost when the service restarts, redeploys or goes to sleep.
+
+## Settings
+
+Set these as environment variables. `.env.example` lists them all.
+
+| Variable | Default |
+| --- | --- |
+| `MODEL_DIR` | `./models` |
+| `METADATA_PATH` | `./metadata.json` |
+| `DATABASE_URL` | `sqlite:///./cricket_predictor.db` |
+| `FRONTEND_DIST` | `./frontend/dist` |
