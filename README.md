@@ -50,7 +50,7 @@ The models use the two teams, the city, the score, wickets in hand, balls left, 
 
 | Part | Tools |
 | --- | --- |
-| Models | scikit-learn random forests, one per format |
+| Models | scikit-learn, one per format: random forests for IPL and Test, Extra Trees for T20 and ODI |
 | API | FastAPI, SQLAlchemy, SQLite |
 | Website | React, TypeScript, Vite, Tailwind CSS, TanStack Query |
 | Hosting | One Docker service on Render; FastAPI serves the API and the built website |
