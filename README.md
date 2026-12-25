@@ -12,7 +12,12 @@ The existing notebooks remain the offline data generation and training workflow.
 
 - Predict first-innings totals for `IPL`, `ODI`, `T20`, and `Test`
 - Use format-specific teams, cities, innings lengths, and model metrics
-- Store prediction history per anonymous browser session
+- Show the range 8 in 10 unseen innings finished in, instead of a single number
+- Compare the current score with par and with similar past innings, and check a target total
+- Follow a match live by tapping each ball, and see what the next few overs could change
+- Browse typical, highest and lowest first-innings totals by ground and team on the Stats page
+- Save projections per anonymous browser session, record the real total, and export to CSV
+- Share any match state by link
 - Serve the built frontend from FastAPI in production
 
 ## Local development
@@ -57,6 +62,8 @@ Local development currently supports model files from the repository root:
 - `pipe_test.pkl`
 - `metadata.json`
 
+The API also reads `models/reference_*.npz`, which is committed.
+
 Production deployment should place optimized artifacts inside `models/`.
 
 ## Offline training flow
@@ -64,6 +71,12 @@ Production deployment should place optimized artifacts inside `models/`.
 1. Run `data-extraction.ipynb`
 2. Run `feature-extraction.ipynb`
 3. Optional: run `python optimize_models.py --persist` to benchmark lighter deployable models
+4. Run `python build_reference.py` to rebuild `models/reference_*.npz` (par scores, past innings and accuracy).
+   The API needs these files, so run it again whenever a model in `models/` changes.
+
+`build_reference.py` measures accuracy on whole innings the model never saw. The R2 and MAE printed by the
+notebook and `optimize_models.py` split by ball, so the same innings lands in both halves and they look far better
+than real use.
 
 ## Docker
 

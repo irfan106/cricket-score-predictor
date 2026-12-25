@@ -33,6 +33,12 @@ You should end up with:
 - `models/pipe_t20.pkl`
 - `models/pipe_test.pkl`
 
+Rebuild the par, past-innings and accuracy data for those models:
+
+```bash
+python build_reference.py
+```
+
 Then place metadata beside them:
 
 ```bash

@@ -1,10 +1,12 @@
 import type {
   FormatCode,
   FormatDetail,
+  FormatStats,
   FormatSummary,
   PredictionListResponse,
   PredictionRequest,
   PredictionResponse,
+  Projection,
 } from "./types";
 
 const API_BASE = "/api/v1";
@@ -21,12 +23,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const contentType = response.headers.get("content-type") ?? "";
-    let message = "Something went wrong.";
+    let message = "The server could not be reached. Check that it is running, then try again.";
     if (contentType.includes("application/json")) {
-      const payload = (await response.json()) as { detail?: string };
-      message = payload.detail ?? message;
-    } else {
-      message = await response.text();
+      const payload = (await response.json()) as { detail?: string | { msg: string }[] };
+      if (Array.isArray(payload.detail)) {
+        message = payload.detail.map((issue) => issue.msg).join(" ");
+      } else {
+        message = payload.detail ?? message;
+      }
     }
     throw new Error(message);
   }
@@ -44,6 +48,29 @@ export function getFormats() {
 
 export function getFormatDetail(format: FormatCode) {
   return request<FormatDetail>(`/formats/${format}`);
+}
+
+export function getFormatStats(format: FormatCode) {
+  return request<FormatStats>(`/formats/${format}/stats`);
+}
+
+export function getProjection(payload: PredictionRequest, signal?: AbortSignal) {
+  return request<Projection>("/projections", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+export function setActualTotal(predictionId: number, actualTotal: number | null) {
+  return request<void>(`/predictions/${predictionId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ actual_total: actualTotal }),
+  });
+}
+
+export function deletePrediction(predictionId: number) {
+  return request<void>(`/predictions/${predictionId}`, { method: "DELETE" });
 }
 
 export function createPrediction(payload: PredictionRequest) {

@@ -1,67 +1,113 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap");
+@import "@fontsource-variable/archivo/wdth.css";
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --paper: 42 40% 95%;
-  --ink: 146 18% 16%;
-  --pitch: 144 39% 24%;
-  --boundary: 18 79% 47%;
-  --crease: 43 85% 63%;
-  --mist: 42 28% 89%;
-}
-
 @layer base {
   html {
-    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 5rem;
+    scrollbar-gutter: stable;
   }
 
   body {
-    @apply text-ink;
-    background:
-      radial-gradient(circle at 80% 16%, rgba(36, 78, 51, 0.08), transparent 26%),
-      radial-gradient(circle at top, rgba(210, 95, 42, 0.16), transparent 28%),
-      linear-gradient(180deg, rgba(36, 78, 51, 0.06), transparent 65%),
-      hsl(var(--paper));
-    font-family: "Inter", sans-serif;
-    font-feature-settings: "liga" 1, "kern" 1;
+    @apply bg-wash font-sans text-[15px] leading-6 text-ink antialiased;
     min-width: 320px;
-    text-rendering: optimizeLegibility;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
   }
 
-  button,
-  input,
-  select,
-  textarea {
-    font-family: "Inter", sans-serif;
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 
-  * {
-    @apply border-pitch/10;
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-turf;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+
+  input[type="number"] {
+    appearance: textfield;
   }
 }
 
 @layer components {
-  .input {
-    @apply w-full rounded-2xl border border-pitch/10 bg-white px-4 py-3 font-sans text-sm text-ink shadow-sm outline-none transition;
+  .page {
+    @apply mx-auto w-full max-w-page px-4 sm:px-6 lg:px-8;
   }
 
-  .input:focus {
-    @apply border-pitch/35 ring-2 ring-pitch/10;
+  /* Headings and scores run narrow and heavy, like a scoreboard. */
+  .heading {
+    font-stretch: 80%;
+    @apply font-extrabold leading-[1.02] tracking-[-0.01em];
+  }
+
+  .score {
+    font-stretch: 78%;
+    @apply font-bold leading-none tracking-[-0.02em];
+  }
+
+  .btn {
+    @apply inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply btn bg-turf text-white hover:bg-turf-dark;
+  }
+
+  .btn-sun {
+    @apply btn bg-sun text-ink hover:bg-sun-dark;
+  }
+
+  .btn-secondary {
+    @apply btn border border-line bg-white text-ink hover:border-turf/40 hover:bg-wash;
+  }
+
+  .btn-quiet {
+    @apply btn px-2 text-slate hover:bg-turf-tint hover:text-ink;
+  }
+
+  .panel {
+    @apply rounded-lg border border-line bg-white;
+  }
+
+  /* Mown stripes, seen from above. */
+  .turf-stripes {
+    background: repeating-linear-gradient(98deg, #16713e 0 88px, #1a7c45 88px 176px);
+  }
+
+  .field {
+    @apply h-11 w-full rounded-md border border-line bg-white px-3 text-[15px] text-ink placeholder:text-slate/80 hover:border-turf/40;
+  }
+
+  .field:focus {
+    @apply border-turf outline-none ring-2 ring-turf/20;
+  }
+
+  .field[aria-invalid="true"] {
+    @apply border-cherry;
+  }
+
+  .label {
+    @apply mb-1.5 block text-sm font-medium text-ink;
+  }
+
+  .link {
+    @apply font-medium text-turf underline decoration-turf/30 underline-offset-4 hover:decoration-turf;
   }
 }
 
-@layer utilities {
-  .font-display {
-    font-family: "Manrope", sans-serif;
-  }
-
-  .font-body,
-  .font-sans {
-    font-family: "Inter", sans-serif;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

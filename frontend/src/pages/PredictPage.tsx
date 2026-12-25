@@ -1,285 +1,240 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { zodResolver } from "@hookform/resolvers/zod";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
-import { createPrediction, getFormatDetail, getFormats } from "api/client";
-import type { FormatCode, PredictionResponse } from "api/types";
+import { createPrediction, getFormatDetail, getFormatStats } from "api/client";
+import type { FormatDetail } from "api/types";
+import { InningsChart } from "components/charts/InningsChart";
+import { BallPad } from "components/predictor/BallPad";
+import { ChartData } from "components/predictor/ChartData";
 import { FormatTabs } from "components/predictor/FormatTabs";
-import { PredictionResultCard } from "components/predictor/PredictionResultCard";
+import { MatchForm } from "components/predictor/MatchForm";
+import { ScenarioTable } from "components/predictor/ScenarioTable";
+import { Scoreboard } from "components/predictor/Scoreboard";
+import { TargetPanel } from "components/predictor/TargetPanel";
+import { Icon } from "components/ui/Icon";
+import { useToast } from "components/ui/Toast";
+import { formatCount } from "lib/formatting";
+import { usePageTitle } from "lib/hooks";
+import { useInnings } from "lib/innings";
+import {
+  ballsBowled,
+  FORMAT_NAMES,
+  parseFormat,
+  predictorUrl,
+  startingState,
+  stateFromSearch,
+  stateToSearch,
+} from "lib/match-state";
 import { queryClient } from "lib/queryClient";
-import { buildPrefill, defaultValuesByFormat, predictorFormSchema, type PredictorFormValues } from "lib/predictor-form";
-
-const formatCodes: FormatCode[] = ["IPL", "ODI", "T20", "Test"];
-
-function normalizeFormat(value: string | undefined): FormatCode {
-  return formatCodes.includes(value as FormatCode) ? (value as FormatCode) : "IPL";
-}
 
 export default function PredictPage() {
-  const params = useParams();
-  const [searchParams] = useSearchParams();
-  const selectedFormat = normalizeFormat(params.format);
-  const [result, setResult] = useState<PredictionResponse | null>(null);
-  const [serverError, setServerError] = useState<string | null>(null);
+  const format = parseFormat(useParams().format);
+  usePageTitle(`${FORMAT_NAMES[format]} predictor`);
+  const detailQuery = useQuery({ queryKey: ["format-detail", format], queryFn: () => getFormatDetail(format) });
 
-  const formatsQuery = useQuery({ queryKey: ["formats"], queryFn: getFormats });
-  const formatDetailQuery = useQuery({
-    queryKey: ["format-detail", selectedFormat],
-    queryFn: () => getFormatDetail(selectedFormat),
-  });
+  if (detailQuery.data) {
+    return <Workspace key={format} format={detailQuery.data} />;
+  }
+  return (
+    <>
+      <div className="turf-stripes">
+        <div className="page min-h-[19rem] pt-5">
+          <FormatTabs selected={format} base="/predict" />
+        </div>
+      </div>
+      <div className="page min-h-[50vh] py-8">
+        {detailQuery.isError ? (
+          <LoadError message={detailQuery.error.message} onRetry={() => void detailQuery.refetch()} />
+        ) : (
+          <p className="text-slate">Loading teams and past innings…</p>
+        )}
+      </div>
+    </>
+  );
+}
 
-  const form = useForm<PredictorFormValues>({
-    resolver: zodResolver(predictorFormSchema),
-    defaultValues: defaultValuesByFormat[selectedFormat],
-  });
+function Workspace({ format }: { format: FormatDetail }) {
+  const toast = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [chosenTarget, setChosenTarget] = useState<number | null>(null);
+  const innings = useInnings(() => stateFromSearch(searchParams, format.code), format.max_overs);
+  const { state, settled, errors, isValid, projection, projectionQuery } = innings;
 
+  // The address always holds the current match, so a reload, a bookmark or a shared link restores it.
+  const search = stateToSearch(settled).toString();
+  const currentSearch = searchParams.toString();
   useEffect(() => {
-    const prefill = buildPrefill(searchParams, selectedFormat);
-    form.reset({
-      ...defaultValuesByFormat[selectedFormat],
-      ...prefill,
-      format: selectedFormat,
-    });
-    setResult(null);
-    setServerError(null);
-  }, [form, searchParams, selectedFormat]);
+    if (search !== currentSearch) {
+      setSearchParams(search, { replace: true, preventScrollReset: true });
+    }
+  }, [search, currentSearch, setSearchParams]);
 
-  const predictionMutation = useMutation({
-    mutationFn: createPrediction,
-    onSuccess: (payload) => {
-      setResult(payload);
-      setServerError(null);
+  const statsQuery = useQuery({ queryKey: ["format-stats", format.code], queryFn: () => getFormatStats(format.code) });
+  const ground = statsQuery.data?.grounds.find(
+    (row) => row.name === settled.city || row.aliases.includes(settled.city),
+  );
+
+  const saveMutation = useMutation({
+    mutationFn: () => createPrediction(state),
+    onSuccess: () => {
+      toast("Projection saved");
       void queryClient.invalidateQueries({ queryKey: ["prediction-history"] });
     },
-    onError: (error: Error) => {
-      setServerError(error.message);
-    },
+    onError: (error) => toast(`Not saved. ${error.message}`),
   });
 
-  const values = form.watch();
-  const formatDetail = formatDetailQuery.data;
-
-  function onSubmit(payload: PredictorFormValues) {
-    setServerError(null);
-    predictionMutation.mutate({
-      ...payload,
-      format: selectedFormat,
-    });
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}${predictorUrl(state)}`);
+      toast("Link copied");
+    } catch {
+      toast("Copying is blocked. Copy the link from the address bar.");
+    }
   }
 
-  const ballsBowled = values.overs_completed * 6 + values.balls_this_over;
-  const ballsLeft = formatDetail ? Math.max(formatDetail.max_overs * 6 - ballsBowled, 0) : 0;
-  const wicketsLeft = Math.max(10 - values.wickets_out, 0);
-  const crr = ballsBowled > 0 ? (values.current_score / ballsBowled) * 6 : 0;
+  const target = chosenTarget ?? (projection ? Math.ceil((projection.predicted_total + 1) / 10) * 10 : 0);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 md:py-10">
-      <section className="rounded-[1.75rem] border border-pitch/10 bg-white/84 p-5 shadow-card sm:p-6">
-        <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="inline-flex rounded-full border border-pitch/10 bg-paper/80 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-pitch">
-                Predictor workspace
-              </span>
-              <span className="inline-flex rounded-full border border-boundary/16 bg-boundary/10 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-boundary">
-                {formatDetail?.label ?? selectedFormat}
-              </span>
-            </div>
-            <div>
-              <h1 className="text-3xl font-semibold tracking-[-0.04em] text-pitch sm:text-4xl">First-innings prediction</h1>
-              <p className="mt-2 max-w-3xl text-sm leading-7 text-ink/64">
-                Set the match context, enter the live innings state, and run the model. The backend derives the exact
-                feature set before prediction.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              to="/history"
-              className="rounded-full border border-pitch/12 bg-white px-4 py-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-pitch transition hover:bg-paper"
-            >
-              Session history
-            </Link>
-            <Link
-              to="/about"
-              className="rounded-full border border-pitch/12 px-4 py-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-ink/65 transition hover:border-pitch/18 hover:bg-paper"
-            >
-              Model details
-            </Link>
-          </div>
-        </div>
-
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <WorkspaceStat label="Max overs" value={String(formatDetail?.max_overs ?? "--")} />
-          <WorkspaceStat label="Teams" value={String(formatDetail?.team_count ?? "--")} />
-          <WorkspaceStat label="Cities" value={String(formatDetail?.city_count ?? "--")} />
-          <WorkspaceStat label="Balls left" value={String(ballsLeft)} />
-          <WorkspaceStat label="Current RR" value={crr.toFixed(2)} />
-        </div>
-      </section>
-
-      <section className="mt-6">
-        <FormatTabs formats={formatsQuery.data ?? []} selectedFormat={selectedFormat} />
-      </section>
-
-      <section className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.18fr)_24rem]">
-        <div className="rounded-[1.75rem] border border-pitch/10 bg-white shadow-card">
-          <div className="border-b border-pitch/10 px-5 py-5 sm:px-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/44">Input panel</p>
-                <h2 className="mt-2 text-2xl font-semibold tracking-[-0.03em] text-pitch">Match state</h2>
-              </div>
-              <button
-                type="button"
-                className="rounded-full border border-pitch/12 px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] text-pitch transition hover:bg-paper"
-                onClick={() =>
-                  form.reset({
-                    ...defaultValuesByFormat[selectedFormat],
-                    batting_team: formatDetail?.teams[0] ?? "",
-                    bowling_team: formatDetail?.teams[1] ?? "",
-                    city: formatDetail?.cities[0] ?? "",
-                  })
+    <div>
+      <div id="projection" className="turf-stripes">
+        <div className="page pb-9 pt-5">
+          <FormatTabs selected={format.code} base="/predict" />
+          <div className={`mt-7 min-h-[11rem] ${isValid ? "" : "opacity-60"}`}>
+            {projection ? (
+              <Scoreboard
+                state={settled}
+                projection={projection}
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      className="btn-sun focus-visible:outline-white"
+                      disabled={!isValid || saveMutation.isPending}
+                      onClick={() => saveMutation.mutate()}
+                    >
+                      Save projection
+                    </button>
+                    <button
+                      type="button"
+                      className="btn border border-white/50 text-white hover:bg-white/15 focus-visible:outline-white"
+                      onClick={() => void copyLink()}
+                    >
+                      <Icon name="link" />
+                      Copy link
+                    </button>
+                  </>
                 }
-              >
-                Reset defaults
-              </button>
-            </div>
+              />
+            ) : projectionQuery.isError ? null : (
+              <p className="text-white">Working out the projection…</p>
+            )}
           </div>
+        </div>
+      </div>
 
-          <form className="grid gap-5 p-5 sm:p-6" onSubmit={form.handleSubmit(onSubmit)}>
-            <section className="rounded-[1.4rem] border border-pitch/10 bg-paper/72 p-5">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/44">Match setup</p>
-                  <p className="mt-2 text-lg font-semibold tracking-[-0.03em] text-pitch">Teams and location</p>
-                </div>
-                <span className="rounded-full bg-white px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-pitch">
-                  Format-aware
-                </span>
-              </div>
-
-              <div className="mt-5 grid gap-4 md:grid-cols-2">
-                <Field label="Batting team" error={form.formState.errors.batting_team?.message}>
-                  <select className="input" {...form.register("batting_team")}>
-                    <option value="">Select batting side</option>
-                    {formatDetail?.teams.map((team) => (
-                      <option key={team} value={team}>
-                        {team}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-
-                <Field label="Bowling team" error={form.formState.errors.bowling_team?.message}>
-                  <select className="input" {...form.register("bowling_team")}>
-                    <option value="">Select bowling side</option>
-                    {formatDetail?.teams.map((team) => (
-                      <option key={team} value={team}>
-                        {team}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-
-                <Field label="City" error={form.formState.errors.city?.message}>
-                  <select className="input md:col-span-2" {...form.register("city")}>
-                    <option value="">Select city</option>
-                    {formatDetail?.cities.map((city) => (
-                      <option key={city} value={city}>
-                        {city}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
-            </section>
-
-            <section className="rounded-[1.4rem] border border-pitch/10 bg-white p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/44">Live innings state</p>
-                  <p className="mt-2 text-lg font-semibold tracking-[-0.03em] text-pitch">Score, overs, wickets, recent runs</p>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs text-ink/56 sm:text-right">
-                  <span>{ballsBowled} bowled</span>
-                  <span>{wicketsLeft} left</span>
-                </div>
-              </div>
-
-              <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                <Field label="Current score" error={form.formState.errors.current_score?.message}>
-                  <input className="input" type="number" min={0} {...form.register("current_score")} />
-                </Field>
-
-                <Field label="Completed overs" error={form.formState.errors.overs_completed?.message}>
-                  <input className="input" type="number" min={0} {...form.register("overs_completed")} />
-                </Field>
-
-                <Field label="Balls this over" error={form.formState.errors.balls_this_over?.message}>
-                  <select className="input" {...form.register("balls_this_over")}>
-                    {[0, 1, 2, 3, 4, 5].map((ball) => (
-                      <option key={ball} value={ball}>
-                        {ball}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-
-                <Field label="Wickets out" error={form.formState.errors.wickets_out?.message}>
-                  <input className="input" type="number" min={0} max={10} {...form.register("wickets_out")} />
-                </Field>
-
-                <Field label="Runs in last 5 overs" error={form.formState.errors.last_five?.message}>
-                  <input className="input" type="number" min={0} {...form.register("last_five")} />
-                </Field>
-              </div>
-            </section>
-
-            <div className="flex flex-wrap items-center gap-4 border-t border-pitch/10 pt-1">
-              <button
-                type="submit"
-                className="rounded-full bg-pitch px-6 py-3.5 text-sm font-semibold uppercase tracking-[0.16em] text-paper transition hover:bg-pitch/92 disabled:cursor-not-allowed disabled:opacity-60"
-                disabled={predictionMutation.isPending || !formatDetail}
-              >
-                {predictionMutation.isPending ? "Running projection..." : "Predict final score"}
-              </button>
-              <p className="text-sm text-ink/58">The prediction is saved automatically to this browser session.</p>
-            </div>
-          </form>
+      <div className="page grid items-start gap-6 py-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:py-8">
+        <div className="panel space-y-7 p-5 sm:p-6">
+          <MatchForm format={format} state={state} errors={errors} onChange={innings.change} />
+          <div className="border-t border-line pt-6">
+            <BallPad log={innings.log} disabled={!isValid} onBall={innings.addBall} onUndo={innings.undo} />
+          </div>
+          <button
+            type="button"
+            className="btn-quiet -ml-2"
+            onClick={() => {
+              innings.change(startingState(format.code));
+              setChosenTarget(null);
+            }}
+          >
+            Reset to the example
+          </button>
         </div>
 
-        <PredictionResultCard
-          format={formatDetail}
-          result={result}
-          loading={predictionMutation.isPending}
-          error={serverError}
-          oversCompleted={values.overs_completed}
-          ballsThisOver={values.balls_this_over}
-        />
-      </section>
+        <div className="min-w-0 space-y-6">
+          {!isValid ? (
+            <p role="alert" className="rounded-md bg-cherry-tint px-4 py-3">
+              The innings details need a fix before this can update. Check the fields marked in red.
+            </p>
+          ) : projectionQuery.isError ? (
+            <LoadError message={projectionQuery.error.message} onRetry={() => void projectionQuery.refetch()} />
+          ) : null}
+          {projection ? (
+            <>
+              <section className={`panel p-5 sm:p-6 ${isValid ? "" : "opacity-60"}`}>
+                <h2 className="heading mb-4 text-3xl">How the innings compares</h2>
+                <InningsChart
+                  maxOvers={format.max_overs}
+                  par={format.par_curve}
+                  balls={ballsBowled(settled)}
+                  score={settled.current_score}
+                  lastFive={settled.last_five}
+                  projection={{
+                    total: projection.predicted_total,
+                    low: projection.predicted_low,
+                    high: projection.predicted_high,
+                  }}
+                  totals={projection.similar.totals}
+                  target={target}
+                  stale={projectionQuery.isPlaceholderData}
+                />
+                {format.code === "Test" ? (
+                  <p className="mt-2 max-w-prose text-sm text-slate">
+                    Totals are for the whole innings, which can run well past 90 overs. Test totals vary far more than
+                    limited-overs ones, so treat the range as the answer.
+                  </p>
+                ) : null}
+                <ChartData par={format.par_curve} totals={projection.similar.totals} />
+              </section>
+              <div className={`grid gap-6 xl:grid-cols-2 ${isValid ? "" : "opacity-60"}`}>
+                <div className="panel p-5 sm:p-6">
+                  <TargetPanel state={settled} projection={projection} target={target} onChange={setChosenTarget} />
+                </div>
+                <div className="panel p-5 sm:p-6">
+                  <ScenarioTable projection={projection} />
+                </div>
+              </div>
+              <p className="max-w-prose text-sm text-slate">
+                {ground
+                  ? `The median first-innings total in ${ground.name} is ${ground.median_total}, from ${formatCount(ground.innings)} innings. `
+                  : ""}
+                About 8 in 10 innings finish inside the likely range.{" "}
+                <Link to="/about" className="link">
+                  How accurate is this?
+                </Link>
+              </p>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {projection ? (
+        <a
+          href="#projection"
+          className="sticky bottom-0 z-20 flex items-baseline justify-between gap-3 bg-turf-dark px-4 py-3 text-white sm:px-6 lg:hidden"
+        >
+          <span className="text-sm">
+            {settled.current_score}/{settled.wickets_out}, projected
+          </span>
+          <span className="flex items-baseline gap-3">
+            <span className="score text-3xl text-sun">{projection.predicted_total}</span>
+            <span className="text-sm">
+              {projection.predicted_low} to {projection.predicted_high}
+            </span>
+          </span>
+        </a>
+      ) : null}
     </div>
   );
 }
 
-function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <label className="grid gap-2 text-sm font-medium text-ink">
-      <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/48">{label}</span>
-      {children}
-      {error ? <span className="text-xs leading-6 text-boundary">{error}</span> : null}
-    </label>
-  );
-}
-
-function WorkspaceStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-[1.2rem] bg-paper/76 px-4 py-4">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink/42">{label}</p>
-      <p className="mt-2 text-lg font-semibold tracking-[-0.03em] text-pitch">{value}</p>
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-cherry-tint px-4 py-3">
+      <p>{message}</p>
+      <button type="button" className="btn-secondary h-9" onClick={onRetry}>
+        Try again
+      </button>
     </div>
   );
 }

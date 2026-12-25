@@ -29,4 +29,5 @@ class PredictionRecord(Base):
     predicted_total: Mapped[int] = mapped_column(Integer)
     predicted_low: Mapped[int] = mapped_column(Integer)
     predicted_high: Mapped[int] = mapped_column(Integer)
+    actual_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

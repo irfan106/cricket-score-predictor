@@ -4,36 +4,32 @@ from typing import Any
 
 FORMAT_DEFINITIONS: dict[str, dict[str, Any]] = {
     "IPL": {
-        "label": "T20 (IPL)",
+        "label": "Indian Premier League",
         "max_overs": 20,
         "model_filename": "pipe_ipl.pkl",
-        "r2": 0.9097916119684353,
-        "mae": 4.774861511859812,
+        "scenario_overs": 3,
         "description": "Indian Premier League first-innings projection.",
     },
     "ODI": {
-        "label": "ODI (50 overs)",
+        "label": "One-day international",
         "max_overs": 50,
         "model_filename": "pipe_odi.pkl",
-        "r2": 0.9667431714885439,
-        "mae": 4.028722646666731,
+        "scenario_overs": 5,
         "description": "One Day International first-innings projection.",
     },
     "T20": {
         "label": "T20 International",
         "max_overs": 20,
         "model_filename": "pipe_t20.pkl",
-        "r2": 0.9389115562270136,
-        "mae": 5.04910291383341,
+        "scenario_overs": 3,
         "description": "T20 international first-innings projection.",
     },
     "Test": {
-        "label": "Test (per day approx)",
+        "label": "Test match",
         "max_overs": 90,
         "model_filename": "pipe_test.pkl",
-        "r2": 0.9894981821634508,
-        "mae": 2.9599330737994,
-        "description": "Test match first-innings projection using day-length approximation.",
+        "scenario_overs": 10,
+        "description": "Test first-innings projection from any point in the first 90 overs.",
     },
 }
 

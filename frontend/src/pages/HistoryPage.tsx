@@ -1,267 +1,353 @@
-import { useDeferredValue, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
-import { clearPredictionHistory, getFormats, getPredictionHistory } from "api/client";
-import type { FormatCode } from "api/types";
-import { formatOvers, formatTimestamp } from "lib/formatting";
+import { clearPredictionHistory, deletePrediction, getPredictionHistory, setActualTotal } from "api/client";
+import type { FormatCode, PredictionHistoryItem } from "api/types";
+import { Icon } from "components/ui/Icon";
+import { TeamBadge } from "components/ui/TeamBadge";
+import { useToast } from "components/ui/Toast";
+import { formatOvers, formatTimestamp, plural } from "lib/formatting";
+import { usePageTitle } from "lib/hooks";
+import { FORMAT_CODES, FORMAT_NAMES, predictorUrl } from "lib/match-state";
 import { queryClient } from "lib/queryClient";
 
+const LIMIT = 200;
+const SORTS = {
+  newest: "Newest first",
+  highest: "Highest projection",
+  miss: "Biggest miss",
+} as const;
+type Sort = keyof typeof SORTS;
+
+/** Shared by the heading row and every history row, so they line up. */
+const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_9rem_9rem_15rem_7.5rem]";
+
+const miss = (item: PredictionHistoryItem) =>
+  item.actual_total === null ? null : item.actual_total - item.predicted_total;
+const refresh = () => queryClient.invalidateQueries({ queryKey: ["prediction-history"] });
+
+function downloadCsv(items: PredictionHistoryItem[]) {
+  const columns = [
+    "created_at",
+    "format",
+    "batting_team",
+    "bowling_team",
+    "city",
+    "current_score",
+    "wickets_out",
+    "overs_completed",
+    "balls_this_over",
+    "last_five",
+    "predicted_total",
+    "predicted_low",
+    "predicted_high",
+    "actual_total",
+  ] as const;
+  const rows = items.map((item) =>
+    columns.map((column) => `"${String(item[column] ?? "").replace(/"/g, '""')}"`).join(","),
+  );
+  const url = URL.createObjectURL(new Blob([[columns.join(","), ...rows].join("\r\n")], { type: "text/csv" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = "cricket-projections.csv";
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function HistoryPage() {
-  const navigate = useNavigate();
-  const [selectedFormat, setSelectedFormat] = useState<FormatCode | "ALL">("ALL");
-  const [minScore, setMinScore] = useState("");
-  const [maxScore, setMaxScore] = useState("");
-  const deferredMinScore = useDeferredValue(minScore);
-  const deferredMaxScore = useDeferredValue(maxScore);
+  usePageTitle("Saved projections");
+  const toast = useToast();
+  const clearDialog = useRef<HTMLDialogElement>(null);
+  const [format, setFormat] = useState<FormatCode | "all">("all");
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<Sort>("newest");
 
-  const formatsQuery = useQuery({ queryKey: ["formats"], queryFn: getFormats });
   const historyQuery = useQuery({
-    queryKey: ["prediction-history", selectedFormat],
-    queryFn: () => getPredictionHistory(selectedFormat === "ALL" ? undefined : selectedFormat, 100),
+    queryKey: ["prediction-history", "all"],
+    queryFn: () => getPredictionHistory(undefined, LIMIT),
   });
+  const all = useMemo(() => historyQuery.data?.items ?? [], [historyQuery.data]);
 
+  const items = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    const matching = all.filter(
+      (item) =>
+        (format === "all" || item.format === format) &&
+        `${item.batting_team} ${item.bowling_team} ${item.city}`.toLowerCase().includes(needle),
+    );
+    if (sort === "highest") {
+      matching.sort((a, b) => b.predicted_total - a.predicted_total);
+    } else if (sort === "miss") {
+      matching.sort((a, b) => Math.abs(miss(b) ?? -1) - Math.abs(miss(a) ?? -1));
+    }
+    return matching;
+  }, [all, format, search, sort]);
+
+  const finished = items.filter((item) => item.actual_total !== null);
+  const averageMiss = finished.reduce((total, item) => total + Math.abs(miss(item) ?? 0), 0) / finished.length;
+  const inRange = finished.filter(
+    (item) => item.actual_total! >= item.predicted_low && item.actual_total! <= item.predicted_high,
+  ).length;
+
+  const onError = (error: Error) => toast(error.message);
+  const actualMutation = useMutation({
+    mutationFn: ({ id, total }: { id: number; total: number | null }) => setActualTotal(id, total),
+    onSuccess: async (_, { total }) => {
+      await refresh();
+      toast(total === null ? "Final total removed" : "Final total saved");
+    },
+    onError,
+  });
+  const deleteMutation = useMutation({
+    mutationFn: deletePrediction,
+    onSuccess: async () => {
+      await refresh();
+      toast("Projection deleted");
+    },
+    onError,
+  });
   const clearMutation = useMutation({
     mutationFn: clearPredictionHistory,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["prediction-history"] });
+      clearDialog.current?.close();
+      await refresh();
+      toast("History cleared");
     },
+    onError,
   });
 
-  const items =
-    historyQuery.data?.items.filter((item) => {
-      const minValue = deferredMinScore ? Number(deferredMinScore) : null;
-      const maxValue = deferredMaxScore ? Number(deferredMaxScore) : null;
-      if (minValue !== null && item.predicted_total < minValue) {
-        return false;
-      }
-      if (maxValue !== null && item.predicted_total > maxValue) {
-        return false;
-      }
-      return true;
-    }) ?? [];
-
-  const latestItem = items[0];
-
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 md:py-10">
-      <section className="rounded-[1.75rem] border border-pitch/10 bg-white/84 p-5 shadow-card sm:p-6">
-        <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="inline-flex rounded-full border border-pitch/10 bg-paper/80 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-pitch">
-                Session history
-              </span>
-              <span className="inline-flex rounded-full border border-boundary/16 bg-boundary/10 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-boundary">
-                Private to this browser
-              </span>
-            </div>
-            <div>
-              <h1 className="text-3xl font-semibold tracking-[-0.04em] text-pitch sm:text-4xl">Prediction records</h1>
-              <p className="mt-2 max-w-3xl text-sm leading-7 text-ink/64">
-                Review saved projections, filter by format or score range, and push any previous innings state back into
-                the predictor in one click.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              to="/predict/IPL"
-              className="rounded-full border border-pitch/12 bg-white px-4 py-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-pitch transition hover:bg-paper"
-            >
-              Open predictor
-            </Link>
-            <button
-              type="button"
-              className="rounded-full border border-boundary/16 px-4 py-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-boundary transition hover:bg-boundary/8 disabled:cursor-not-allowed disabled:opacity-60"
-              onClick={() => clearMutation.mutate()}
-              disabled={clearMutation.isPending}
-            >
-              {clearMutation.isPending ? "Clearing..." : "Clear history"}
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <WorkspaceStat label="Saved calls" value={String(items.length)} />
-          <WorkspaceStat label="Active filter" value={selectedFormat === "ALL" ? "All" : selectedFormat} />
-          <WorkspaceStat label="Latest total" value={latestItem ? String(latestItem.predicted_total) : "--"} />
-          <WorkspaceStat label="Latest saved" value={latestItem ? formatTimestamp(latestItem.created_at) : "--"} compact />
-        </div>
-      </section>
-
-      <section className="mt-6 rounded-[1.75rem] border border-pitch/10 bg-white shadow-card">
-        <div className="border-b border-pitch/10 px-5 py-5 sm:px-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/44">Filter panel</p>
-              <h2 className="mt-2 text-2xl font-semibold tracking-[-0.03em] text-pitch">Narrow the board</h2>
-            </div>
-            <p className="text-sm text-ink/58">Showing up to 100 predictions from the current session.</p>
-          </div>
-        </div>
-
-        <div className="grid gap-4 p-5 sm:grid-cols-[1.1fr,1fr,1fr] sm:p-6">
-          <label className="grid gap-2 text-sm">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/48">Format</span>
-            <select
-              className="input"
-              value={selectedFormat}
-              onChange={(event) => setSelectedFormat(event.target.value as FormatCode | "ALL")}
-            >
-              <option value="ALL">All formats</option>
-              {(formatsQuery.data ?? []).map((format) => (
-                <option key={format.code} value={format.code}>
-                  {format.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="grid gap-2 text-sm">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/48">Min projected total</span>
-            <input className="input" type="number" value={minScore} onChange={(event) => setMinScore(event.target.value)} />
-          </label>
-
-          <label className="grid gap-2 text-sm">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/48">Max projected total</span>
-            <input className="input" type="number" value={maxScore} onChange={(event) => setMaxScore(event.target.value)} />
-          </label>
-        </div>
-      </section>
-
-      <section className="mt-6">
-        {items.length === 0 ? (
-          <div className="rounded-[1.75rem] border border-dashed border-pitch/14 bg-white/80 px-8 py-16 text-center shadow-card">
-            <p className="text-2xl font-semibold tracking-[-0.03em] text-pitch">No predictions saved yet</p>
-            <p className="mt-3 text-sm leading-7 text-ink/62">
-              Run a projection from the predictor workspace and it will appear here for reuse and comparison.
+    <>
+      <div className="turf-stripes text-white">
+        <div className="page flex flex-wrap items-end justify-between gap-5 py-10">
+          <div>
+            <h1 className="heading text-5xl sm:text-6xl">Saved projections</h1>
+            <p className="mt-3 max-w-prose text-lg">
+              {finished.length
+                ? `Average miss of ${plural(Math.round(averageMiss), "run")} over ${plural(finished.length, "finished innings", "finished innings")}. ${inRange} landed in the likely range.`
+                : "When an innings ends, add its final total to see how close the projection was."}
             </p>
-            <Link
-              to="/predict/IPL"
-              className="mt-6 inline-flex rounded-full bg-pitch px-5 py-3 text-xs font-semibold uppercase tracking-[0.16em] text-paper"
-            >
-              Go to predictor
+          </div>
+          {all.length ? (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!items.length}
+                onClick={() => downloadCsv(items)}
+              >
+                <Icon name="download" />
+                Download CSV
+              </button>
+              <button type="button" className="btn-secondary" onClick={() => clearDialog.current?.showModal()}>
+                Clear history
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <div className="page py-8">
+        {historyQuery.isError ? (
+          <p role="alert" className="mt-8 rounded-md bg-cherry-tint px-4 py-3">
+            Your history could not load. {historyQuery.error.message}
+          </p>
+        ) : historyQuery.isPending ? (
+          <p className="mt-8 text-slate">Loading your saved projections…</p>
+        ) : all.length === 0 ? (
+          <div className="panel px-6 py-14">
+            <h2 className="heading text-3xl">Nothing saved yet</h2>
+            <p className="mt-2 max-w-prose text-slate">
+              Open the predictor, enter an innings and choose “Save projection”. It will be listed here, in this browser
+              only.
+            </p>
+            <Link to="/predict" className="btn-primary mt-6">
+              Open the predictor
             </Link>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-[1.75rem] border border-pitch/10 bg-white shadow-card">
-            <div className="hidden border-b border-pitch/10 bg-paper/70 px-5 py-4 lg:grid lg:grid-cols-[1.4fr,0.95fr,0.8fr,0.9fr,auto] lg:gap-4">
-              <HeaderLabel>Match</HeaderLabel>
-              <HeaderLabel>Score state</HeaderLabel>
-              <HeaderLabel>Projection</HeaderLabel>
-              <HeaderLabel>Derived</HeaderLabel>
-              <HeaderLabel>Action</HeaderLabel>
+          <>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_12rem]">
+              <input
+                type="search"
+                aria-label="Search by team or city"
+                placeholder="Search by team or city"
+                className="field"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              <select
+                aria-label="Format"
+                className="field"
+                value={format}
+                onChange={(event) => setFormat(event.target.value as FormatCode | "all")}
+              >
+                <option value="all">All formats</option>
+                {FORMAT_CODES.map((code) => (
+                  <option key={code} value={code}>
+                    {FORMAT_NAMES[code]}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Sort"
+                className="field"
+                value={sort}
+                onChange={(event) => setSort(event.target.value as Sort)}
+              >
+                {Object.entries(SORTS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="divide-y divide-pitch/10">
-              {items.map((item) => (
-                <article
-                  key={item.prediction_id}
-                  className="grid gap-5 px-5 py-5 lg:grid-cols-[1.4fr,0.95fr,0.8fr,0.9fr,auto] lg:items-center lg:gap-4"
+            {items.length === 0 ? (
+              <p className="mt-8 text-slate">No saved projection matches. Try another team or format.</p>
+            ) : (
+              <>
+                <div
+                  aria-hidden="true"
+                  className={`mt-7 hidden gap-x-6 px-5 pb-2 text-[13px] text-slate lg:grid ${COLUMNS}`}
                 >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="rounded-full bg-pitch/8 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-pitch">
-                        {item.format}
-                      </span>
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink/42">
-                        {formatTimestamp(item.created_at)}
-                      </span>
-                    </div>
-                    <p className="mt-3 text-xl font-semibold tracking-[-0.03em] text-pitch">
-                      {item.batting_team} vs {item.bowling_team}
-                    </p>
-                    <p className="mt-2 text-sm leading-7 text-ink/62">{item.city}</p>
-                  </div>
-
-                  <div className="grid gap-2 text-sm text-ink/64">
-                    <InfoLine label="Overs" value={formatOvers(item.overs_completed, item.balls_this_over)} />
-                    <InfoLine label="Score" value={`${item.current_score}/${item.wickets_out}`} />
-                    <InfoLine label="Last five" value={String(item.last_five)} />
-                  </div>
-
-                  <div className="rounded-[1.25rem] bg-paper/78 px-4 py-4">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink/42">Projected total</p>
-                    <p className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-boundary">{item.predicted_total}</p>
-                    <p className="mt-2 text-xs text-ink/56">
-                      {item.predicted_low} - {item.predicted_high}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
-                    <MiniStat label="Balls left" value={String(item.balls_left)} />
-                    <MiniStat label="Wickets left" value={String(item.wickets_left)} />
-                    <MiniStat label="CRR" value={item.crr.toFixed(2)} />
-                  </div>
-
-                  <div className="flex items-start lg:justify-end">
-                    <button
-                      type="button"
-                      className="rounded-full bg-pitch px-4 py-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-paper transition hover:bg-pitch/92"
-                      onClick={() => {
-                        const params = new URLSearchParams({
-                          batting_team: item.batting_team,
-                          bowling_team: item.bowling_team,
-                          city: item.city,
-                          current_score: String(item.current_score),
-                          overs_completed: String(item.overs_completed),
-                          balls_this_over: String(item.balls_this_over),
-                          wickets_out: String(item.wickets_out),
-                          last_five: String(item.last_five),
-                        });
-                        navigate(`/predict/${item.format}?${params.toString()}`);
-                      }}
-                    >
-                      Reuse state
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </div>
+                  <span>Match</span>
+                  <span>When saved</span>
+                  <span>Projected</span>
+                  <span>Final total</span>
+                </div>
+                <ul className="panel mt-6 divide-y divide-line lg:mt-0">
+                  {items.map((item) => (
+                    <HistoryRow
+                      key={item.prediction_id}
+                      item={item}
+                      onActual={(total) => actualMutation.mutate({ id: item.prediction_id, total })}
+                      onDelete={() => deleteMutation.mutate(item.prediction_id)}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
+            {all.length === LIMIT ? (
+              <p className="mt-3 text-sm text-slate">Showing your latest {LIMIT} projections.</p>
+            ) : null}
+          </>
         )}
-      </section>
-    </div>
+
+        <dialog
+          ref={clearDialog}
+          aria-labelledby="clear-title"
+          className="w-[min(26rem,calc(100vw-2rem))] rounded-lg p-6 text-ink backdrop:bg-ink/40"
+        >
+          <h2 id="clear-title" className="heading text-2xl">
+            Clear all saved projections?
+          </h2>
+          <p className="mt-2 text-slate">
+            Every projection and final total saved in this browser will be deleted. This cannot be undone.
+          </p>
+          <div className="mt-6 flex justify-end gap-2">
+            <button type="button" className="btn-secondary" onClick={() => clearDialog.current?.close()}>
+              Keep them
+            </button>
+            <button
+              type="button"
+              className="btn bg-cherry text-white hover:bg-cherry/90"
+              disabled={clearMutation.isPending}
+              onClick={() => clearMutation.mutate()}
+            >
+              Clear history
+            </button>
+          </div>
+        </dialog>
+      </div>
+    </>
   );
 }
 
-function WorkspaceStat({
-  label,
-  value,
-  compact = false,
-}: {
-  label: string;
-  value: string;
-  compact?: boolean;
-}) {
-  return (
-    <div className="rounded-[1.2rem] bg-paper/76 px-4 py-4">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink/42">{label}</p>
-      <p className={`mt-2 font-semibold tracking-[-0.03em] text-pitch ${compact ? "text-sm" : "text-lg"}`}>{value}</p>
-    </div>
-  );
+interface HistoryRowProps {
+  item: PredictionHistoryItem;
+  onActual: (total: number | null) => void;
+  onDelete: () => void;
 }
 
-function HeaderLabel({ children }: { children: ReactNode }) {
-  return <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/46">{children}</p>;
-}
+function HistoryRow({ item, onActual, onDelete }: HistoryRowProps) {
+  const [draft, setDraft] = useState(item.actual_total === null ? "" : String(item.actual_total));
+  const difference = miss(item);
+  const match = `${item.batting_team} v ${item.bowling_team}`;
 
-function InfoLine({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2">
-      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink/42">{label}</span>
-      <span className="font-medium text-pitch">{value}</span>
-    </div>
-  );
-}
+  function commit() {
+    const total = draft.trim() === "" ? null : Number(draft);
+    if (total !== item.actual_total) {
+      onActual(total);
+    }
+  }
 
-function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-pitch/10 bg-white px-3 py-3">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink/42">{label}</p>
-      <p className="mt-1 text-sm font-semibold text-pitch">{value}</p>
-    </div>
+    <li className={`grid grid-cols-2 items-center gap-x-6 gap-y-3 px-4 py-4 sm:px-5 ${COLUMNS}`}>
+      <div className="col-span-2 flex min-w-0 items-center gap-3 lg:col-span-1">
+        <TeamBadge team={item.batting_team} size={36} />
+        <div className="min-w-0">
+          <p className="font-semibold">{match}</p>
+          <p className="text-sm text-slate">
+            {FORMAT_NAMES[item.format]}, {item.city}. Saved {formatTimestamp(item.created_at)}
+          </p>
+        </div>
+      </div>
+      <p>
+        <span className="score text-xl">
+          {item.current_score}/{item.wickets_out}
+        </span>
+        <span className="block text-sm text-slate">
+          after {formatOvers(item.overs_completed, item.balls_this_over)} overs
+        </span>
+      </p>
+      <p>
+        <span className="score text-xl">{item.predicted_total}</span>
+        <span className="block text-sm text-slate">
+          likely {item.predicted_low} to {item.predicted_high}
+        </span>
+      </p>
+      <form
+        className="flex items-center gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          commit();
+        }}
+      >
+        <input
+          type="number"
+          inputMode="numeric"
+          min={item.current_score}
+          max={1500}
+          aria-label={`Final total for ${match}`}
+          placeholder="Final total"
+          className="field score h-10 w-28 text-lg placeholder:text-[15px] placeholder:font-normal placeholder:tracking-normal"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+        />
+        <span className="text-sm leading-5 text-slate">
+          {difference === null
+            ? null
+            : difference === 0
+              ? "Spot on"
+              : `${plural(Math.abs(difference), "run")} ${difference > 0 ? "more" : "fewer"}`}
+        </span>
+      </form>
+      <div className="flex justify-end gap-1">
+        <Link to={predictorUrl(item)} className="btn-secondary h-9">
+          Open
+        </Link>
+        <button
+          type="button"
+          className="btn-quiet h-9 px-2.5"
+          aria-label={`Delete ${match}`}
+          title="Delete"
+          onClick={onDelete}
+        >
+          <Icon name="trash" />
+        </button>
+      </div>
+    </li>
   );
 }

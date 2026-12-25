@@ -13,6 +13,15 @@ class HealthResponse(BaseModel):
     frontend_built: bool
 
 
+class StageAccuracy(BaseModel):
+    """Model error on unseen innings, for one tenth of the innings."""
+
+    progress: float
+    typical_miss: float
+    low: float
+    high: float
+
+
 class FormatSummary(BaseModel):
     code: str
     label: str
@@ -23,11 +32,36 @@ class FormatSummary(BaseModel):
     has_model: bool
     team_count: int
     city_count: int
+    innings_count: int
+    median_total: int
+    accuracy: list[StageAccuracy]
+
+
+class ParPoint(BaseModel):
+    over: int
+    low: int
+    par: int
+    high: int
 
 
 class FormatDetail(FormatSummary):
     teams: list[str]
     cities: list[str]
+    par_curve: list[ParPoint]
+
+
+class TotalsSummary(BaseModel):
+    name: str
+    aliases: list[str]
+    innings: int
+    median_total: int
+    highest: int
+    lowest: int
+
+
+class FormatStats(BaseModel):
+    grounds: list[TotalsSummary]
+    teams: list[TotalsSummary]
 
 
 class PredictionRequest(BaseModel):
@@ -54,6 +88,37 @@ class DerivedFeatures(BaseModel):
     balls_left: int
     wickets_left: int
     crr: float
+
+
+class SimilarInningsResponse(BaseModel):
+    totals: list[int]
+    score_window: int
+
+
+class Scenario(BaseModel):
+    code: str
+    runs: int
+    wickets: int
+    score_after: int
+    wickets_after: int
+    predicted_total: int
+    change: int
+
+
+class ProjectionResponse(BaseModel):
+    predicted_total: int
+    predicted_low: int
+    predicted_high: int
+    typical_miss: int
+    par_score: int
+    derived: DerivedFeatures
+    similar: SimilarInningsResponse
+    scenario_overs: int
+    scenarios: list[Scenario]
+
+
+class ActualTotalUpdate(BaseModel):
+    actual_total: int | None = Field(..., ge=0, le=1500)
 
 
 class PredictionResponse(BaseModel):
@@ -86,6 +151,7 @@ class PredictionHistoryItem(BaseModel):
     balls_left: int
     wickets_left: int
     crr: float
+    actual_total: int | None
     created_at: datetime
 
 
